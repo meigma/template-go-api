@@ -1,8 +1,7 @@
 # Required release app settings:
-# - vars.MEIGMA_RELEASE_APP_ID
+# - vars.MEIGMA_RELEASE_APP_CLIENT_ID
 # - secrets.MEIGMA_RELEASE_APP_PRIVATE_KEY
-# - protected-tag ruleset bypass for the release app, because this workflow
-#   creates protected v* tags after the release PR is merged.
+# - protected-tag ruleset bypass for the release app, if protected v* tags are enabled.
 
 name: Release Please
 
@@ -18,6 +17,7 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -27,10 +27,11 @@ jobs:
         id: release-app
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.MEIGMA_RELEASE_APP_ID }}
+          client-id: ${{ vars.MEIGMA_RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.MEIGMA_RELEASE_APP_PRIVATE_KEY }}
 
       - name: Run Release Please
+        id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.release-app.outputs.token }}

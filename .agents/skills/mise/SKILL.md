@@ -1,176 +1,160 @@
 ---
 name: mise
 description: >
-  Operate mise as the single source of truth for tool versions and integrity in
-  template-go-api. Use when touching mise.toml or mise.lock, bumping or adding a
-  pinned tool (go, python, uv, golangci-lint, sqlc, mockery, goose, moon, melange,
-  apko, cosign), resolving "command not found"/PATH problems, fixing locked/trust
-  failures, or wiring mise into moon, the CI workflow, or the local container tasks.
+  Operate mise as the source of truth for tool versions and integrity in
+  template-go-api. Use when changing mise.toml or mise.lock, updating Go or a
+  development/release CLI, resolving PATH or trust failures, or maintaining the
+  local image tasks.
 ---
 
 # mise
 
-mise owns the lifecycle of every pinned tool and the project's tool-related env in
-this repo. It replaced Proto (`.prototools`, `.moon/proto/*`) and the bespoke
-`.moon/proto/sqlc.sha256` digest. Treat `mise.toml` + `mise.lock` as the only place
-a toolchain version is declared; everything else (moon, CI, the container build)
-consumes what mise puts on PATH.
+mise provisions the language runtimes and CLIs used by local development, Moon,
+CI, the reusable release unit, and the local image build. Treat `mise.toml` and
+`mise.lock` as one reviewed unit. Do not declare a second version in Moon or
+install a project tool outside mise.
 
-## Verified against
+## Verified contract
 
-- `mise 2026.6.14` (`macos-arm64`), grounded in the captured `--help` for
-  `install/use/ls/lock/exec/run/trust/outdated/upgrade/settings/current/activate/env/which`
-  and `mise doctor --help`, plus this repo's `mise.toml`, `mise.lock`, `moon.yml`,
-  `.moon/toolchains.yml`, `.github/workflows/ci.yml`, and `README.md`.
-- Advice is grounded in the local CLI and these files, not memory. Re-verify on a
-  mise minor/major bump.
+- mise is `2026.6.14` in the repository workflows.
+- Release tools are Go `1.26.6`, GoReleaser `2.17.1`, GitHub CLI `2.97.0`,
+  Syft `1.51.0`, Cosign `3.1.3`, Melange `0.59.1`, and apko `1.2.37`.
+- The guidance is grounded in `mise.toml`, `mise.lock`, `go.mod`, `moon.yml`,
+  `.github/workflows/{ci,release,security-scan}.yml`, `melange.yaml`, and
+  `apko.yaml`.
+
+The full-SHA-pinned `meigma/release` unit installs its matching `release-cli`
+through the unit's sibling setup action. `release-cli` is not a separate
+consumer pin in `mise.toml`. Do not add an independent CLI version: the selected
+release-unit commit defines the workflows, setup action, CLI stamp, and checksum
+signer identities together.
 
 ## Use this skill when
 
-- Bumping or adding a tool, or reviewing a diff that touches `mise.toml`/`mise.lock`.
-- A tool is missing from PATH, or `mise install` fails closed under `locked`.
-- mise prompts for trust (commonly inside a `.wt/` worktree that nests under the repo).
-- Explaining how moon, `ci.yml`, or `mise run image-local` get their binaries.
+- Bumping or adding a tool in `mise.toml` and `mise.lock`.
+- Diagnosing a missing tool, an unexpected executable on PATH, or a locked
+  installation failure.
+- Maintaining `image-local` or `stack-up`.
+- Explaining how Moon, CI, or the reusable release workflows obtain tools.
 
-## mise's lane (non-negotiables)
+## Ownership rules
 
-mise manages **tool + env lifecycle only**, plus the two local container tasks
-below. State these as rules:
+1. mise manages tool and environment lifecycle. Moon remains the development
+   task runner and CI gate.
+2. Add project tools with an explicit verifying backend such as `aqua:`. Do not
+   use `go install`, Homebrew, npm globals, pipx, Cargo, or manual downloads for
+   repository tooling.
+3. Edit `mise.toml`, run `mise lock` for all four supported platforms, and
+   commit `mise.toml` and the generated `mise.lock` together.
+4. Never hand-edit `mise.lock`.
+5. Keep general build, format, lint, test, and code-generation tasks in
+   `moon.yml`. The only mise tasks are the container conveniences
+   `image-local` and `stack-up`.
 
-1. mise is **not the task runner and not the CI gate** — that is moon. Do not move
-   build/lint/test/codegen into mise tasks.
-2. **Every tool an engineer needs goes through mise.** Never `go install`,
-   `go tool`, `brew install`, `apt`, `npm -g`, `pipx`, `cargo install`, or a manual
-   download for project tooling. Add it to `[tools]` and `mise lock` instead.
-3. **Force the verifying backend.** Pin CLIs with an explicit `aqua:` (or `github:`)
-   ref, e.g. `"aqua:sqlc-dev/sqlc" = "1.31.1"`. A bare/asdf/npm/cargo/pipx backend
-   resolves without a recorded checksum — never let a tool land that way.
-4. **Bump = edit `mise.toml`, then `mise lock`, then commit both together.** Never
-   hand-edit `mise.lock` (`# @generated`) and never commit one without the other.
-5. The only mise *tasks* in this repo are `image-local` and `stack-up` (local
-   container conveniences). Do not add general-purpose tasks here.
+## Repository wiring
 
-## How mise is wired here
+`mise.toml` pins:
 
-`mise.toml`:
+- Go `1.26.6` and Python `3.14.3`;
+- `golangci-lint`, sqlc, mockery, goose, uv, and Moon for development; and
+- GoReleaser `2.17.1`, GitHub CLI `2.97.0`, Syft `1.51.0`, Cosign `3.1.3`,
+  Melange `0.59.1`, and apko `1.2.37` for the release and image paths.
 
-- `[tools]`: `go = "1.26.4"`, `python = "3.14.3"` (core backends), and nine CLIs
-  pinned via explicit `aqua:` refs (`golangci/golangci-lint`, `sqlc-dev/sqlc`,
-  `vektra/mockery`, `pressly/goose`, `astral-sh/uv`, `moonrepo/moon`,
-  `chainguard-dev/melange`, `chainguard-dev/apko`, `sigstore/cosign`).
-- `[env] GOTOOLCHAIN = "local"`: never auto-download a Go toolchain other than the
-  pinned one; matches `go.mod`'s `go 1.26.4`. mise `[env]` is **not** carried by the
-  CI action's shims, so `ci.yml` also sets `GOTOOLCHAIN: local` at job level — keep
-  both in sync.
-- `[settings] lockfile = true` (read/write `mise.lock`) and `locked = true` (the
-  integrity gate; equivalent to the `--locked` flag / `MISE_LOCKED=1`).
+`GOTOOLCHAIN=local` prevents Go from downloading a different toolchain and must
+match the `go 1.26.6` directive in `go.mod`. The CI job also sets this
+environment because mise-action shims do not propagate the repository's
+`[env]` block into that workflow context.
 
-moon consumes mise, it does not duplicate it: `.moon/toolchains.yml` declares no
-language toolchain and `moon.yml` sets `toolchains.default: system`, so every moon
-task command is a bare binary (`go`, `golangci-lint`, `sqlc`, `mockery`) resolved
-from PATH. `moon.yml` also lists `mise.toml` + `mise.lock` as inputs of
-build/openapi/sqlc/mockery/lint, so a tool bump re-triggers those tasks (and
-invalidates the result cache of the cacheable ones — build and openapi;
-sqlc/mockery/lint already run with `cache: false`). See the `worktrunk` skill for worktree mechanics and the `melange`/`apko`
-skills for the container build those pinned tools feed.
+Moon uses `toolchains.default: system`, so its commands resolve the executables
+that mise places on PATH. `moon.yml` includes `mise.toml` and `mise.lock` in the
+relevant input groups so tool changes invalidate affected task results.
 
-CI (`.github/workflows/ci.yml`) installs via
-`jdx/mise-action@… with: version: 2026.6.14, cache: true`. The action installs
-every tool from `mise.toml` honoring `mise.lock` (locked → fail closed), including
-`moon`, and prepends the shim dir to PATH so moon's `system` tasks find the
-binaries. CI uses mise-action, **not** `moonrepo/setup-toolchain`.
+The normal CI workflow uses `jdx/mise-action` to install the locked toolset.
+Reusable release workflows consume the same consumer pins but use the
+full-SHA-selected `release-cli` from `meigma/release`.
 
-## The lockfile, precisely
+## Lockfile behavior
 
-`mise.lock` is `# @generated`. Per tool it records a `[[tools."<ref>"]]` block
-(`version`, `backend`) and one `[tools."<ref>"."platforms.<plat>"]` table for each
-of the four platforms: `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`.
+`mise.lock` is generated. Each tool records a version, backend, and platform
+entry for:
 
-- Every platform entry carries a `url`. **`locked = true` requires a pre-resolved
-  `url` per platform** and fails closed otherwise (per `mise install --help`: it
-  prevents API calls to GitHub/aqua at install time).
-- Most entries also carry `checksum = "sha256:…"`, which is enforced. One exception
-  in this repo: **`aqua:sqlc-dev/sqlc` has a `url` but no `checksum`** on any
-  platform, because sqlc publishes no upstream checksum — this is exactly why the
-  old committed `.moon/proto/sqlc.sha256` existed and could be retired. Do not treat
-  a missing sqlc checksum as a bug to "fix".
-- A subset additionally records a `provenance` field, reflecting the verification
-  the aqua registry applies for that tool: `provenance = "github-attestations"` on
-  `uv`, `golangci-lint`, and `python`; `provenance = "cosign"` on `cosign`. The
-  remaining tools (`go`, `melange`, `apko`, `moon`, `goose`, `mockery`, `sqlc`)
-  carry no `provenance` field. Do **not** claim every tool is attestation-verified;
-  the always-on guarantees are the pinned `url` and (where present) the `checksum`.
+- `linux-x64`;
+- `linux-arm64`;
+- `macos-x64`; and
+- `macos-arm64`.
 
-## Bumping a tool (the canonical operation)
+`settings.locked = true` requires a pre-resolved URL for the current platform.
+Checksums and provenance fields depend on the selected backend and upstream
+release metadata. Do not claim every tool has provenance verification. In this
+repository, sqlc has locked URLs but no upstream checksum; that is expected.
 
-```bash
-# 1. edit the version in mise.toml (keep the aqua: ref)
-# 2. re-resolve url/checksum for all four platforms
-mise lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64
-# 3. commit mise.toml + mise.lock together
-```
+## Bump a tool
 
-- `mise outdated` (add `--bump` to see latest across major lines, `-J` for JSON)
-  shows what could move before you decide.
-- `mise upgrade <tool> --bump` is the one-shot equivalent (edits `mise.toml` and
-  re-locks), but the repo's committed convention is the explicit edit + `mise lock`
-  so the version change is a reviewable diff.
-- After locking, confirm all four platform tables are present for each changed tool
-  before committing; do not ship a partial lock entry.
+1. Edit the exact version in `mise.toml` without changing its backend.
+2. Re-resolve every supported platform:
 
-## Adding a tool
+   ```bash
+   mise lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64
+   ```
 
-1. Add `"aqua:<owner>/<repo>" = "<version>"` (or another verifying backend) to
-   `[tools]` in `mise.toml`.
-2. `mise lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64` to populate
-   url/checksum for all platforms.
-3. If a moon task uses it, add it to that task's input fileGroup as appropriate;
-   `mise.toml`/`mise.lock` are already inputs of the main task groups.
-4. `mise install` locally to materialize it, then commit both files.
+3. Confirm the changed tool has four platform entries.
+4. Commit `mise.toml` and `mise.lock` together.
 
-## Worktree trust gotcha
+Use `mise outdated` to inspect available updates. `mise upgrade <tool> --bump`
+can edit and lock in one operation, but the explicit edit plus `mise lock`
+sequence produces the repository's expected review shape.
 
-`.wt/` worktrees nest **under** the repo, so mise's upward config search loads both
-the worktree's config and the parent repo's `mise.toml`. When mise prompts, trust
-both:
+## Local image tasks
+
+`mise run image-local` is the supported local build. It:
+
+1. resolves the host Go architecture and maps it to the corresponding APK
+   architecture;
+2. compiles a static Linux binary with development version, commit, and date
+   values into `.image-local/application`;
+3. asks Melange to package that staged file as `template-go-api`;
+4. asks apko to assemble the host-architecture image; and
+5. loads and retags it as `template-go-api:dev`.
+
+The task passes Melange `--source-dir .image-local`, `--out-dir packages`, and
+`--vars-file .melange-vars.local.json`. It passes apko
+`--repository-append ./packages` and `--keyring-append ./melange.rsa.pub`.
+Melange does not compile Go.
+
+`mise run stack-up` depends on `image-local` and then runs
+`docker compose up`. Docker must be running because Melange uses its Docker
+runner and apko produces an image tarball for Docker.
+
+The gitignored local outputs are `.image-local/`,
+`.melange-vars.local.json`, `melange*.rsa*`, `packages/`, and `image.tar`.
+Do not commit them.
+
+## Worktree trust
+
+Worktrees under `.wt/` can cause mise to discover both the worktree config and
+the parent checkout config. Trust the current directory and its parents, then
+inspect the result:
 
 ```bash
-mise trust --all      # trust this dir and its parents
-mise trust --show     # inspect trust status without changing it
+mise trust --all
+mise trust --show
 ```
 
-The main checkout `/Users/josh/code/meigma/template-go-api` is already trusted.
-
-## Inspection / read-only ops
+## Inspection
 
 ```bash
-mise ls                 # installed + active tool versions (-J for JSON)
-mise current            # active versions only, script-friendly
-mise which sqlc         # resolved bin path; --version for just the version
-mise outdated           # what could bump
-mise doctor             # diagnose install/PATH problems (doctor path prints PATH)
-mise exec -- sqlc version   # run a pinned tool ad hoc, no shell activation
+mise ls
+mise current
+mise which goreleaser
+mise outdated
+mise doctor
+mise exec -- goreleaser --version
 ```
 
-## Gotchas
-
-- `mise install` installs but does **not** activate — tools are not on PATH until
-  `mise activate` runs in the shell, or you go through `mise exec` / `mise run` /
-  shims. CI relies on mise-action prepending the shim dir; locally use
-  `eval "$(mise activate zsh)"` once, or prefix one-off commands with `mise exec --`.
-- `mise.local.toml` / `.mise.local.toml` are gitignored per-developer overrides.
-  Never commit them and never put project pins there — project pins belong in the
-  committed `mise.toml`.
-- `mise.toml` and `mise.lock` are committed and authoritative; the gitignored
-  `melange*.rsa*`, `melange-vars.yaml`, `.melange-vars.local.yaml`, and the
-  `packages/`/`image.tar` artifacts come from `mise run image-local` and must stay
-  uncommitted (see the `melange`/`apko` skills).
-- `[tasks.image-local]` passes `--runner docker` to melange (melange needs a Linux
-  build sandbox). `[tasks.stack-up]` does not call melange itself — it `depends` on
-  `image-local`, then runs `docker compose up`. Either way Docker must be running on
-  macOS.
+`mise install` installs tools but does not activate them in the current shell.
+Use shell activation, `mise exec --`, `mise run`, or mise shims.
 
 ## Command reference
 
-See [references/mise-commands.md](references/mise-commands.md) for the version-stamped
-command and flag map.
+See [references/mise-commands.md](references/mise-commands.md) for the
+version-stamped command and flag map.

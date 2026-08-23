@@ -15,14 +15,14 @@ It is only here to orient the initial project owner.
 - OpenTelemetry distributed tracing (opt-in via `--tracing-enabled`): inbound HTTP server spans (otelhttp, named by operation) and PostgreSQL query spans (otelpgx), exported over OTLP/HTTP and configured through the standard `OTEL_*` env vars. Off by default since it needs a collector. See the README's [Tracing](README.md#tracing) section.
 - A Cobra/Viper entrypoint under `cmd/template-go-api` and `internal/cli` exposing `serve` (default), `version`, `openapi`, and `migrate`.
 - Moon tasks for `format`, `lint`, `build`, `test`, and `check`, plus `sqlc` / `sqlc-check` (regenerate and drift-guard the typed query layer), `mockery` / `mockery-check` (regenerate and drift-guard the testify mocks), `migrate` (run database migrations), and `test-integration` (container-backed adapter tests).
-- `golangci-lint`, `sqlc`, `goose`, and `mockery` wired through Proto and Moon.
+- `golangci-lint`, `sqlc`, `goose`, and `mockery` wired through mise and Moon.
 - CI that delegates to `moon ci --summary minimal` with pinned actions, dependency caches, and minimal token permissions.
 - A scheduled container vulnerability scan that uploads SARIF results to GitHub code scanning.
 - Dependabot coverage for GitHub Actions, Docker base images, Go modules, and the docs uv project.
 - MkDocs Material docs under `docs/` that render the exported OpenAPI spec as an API reference (neoteroi OAD), published to GitHub Pages, with a CI drift-guard that fails if the committed spec falls out of sync with the code.
 - Repository settings for signed commits, squash-only merges, immutable releases, private vulnerability reporting, and protected tags.
-- Release workflows for Release Please, GoReleaser binary assets, GHCR container images, checksums, SBOMs, and GitHub artifact attestations.
-- A root `ghd.toml` package manifest so released binaries can be installed with `ghd`.
+- Release Please plus a full-SHA-pinned `meigma/release` caller for verified
+  GitHub Release assets and a signed, attested, multi-architecture GHCR image.
 
 ## How It Works
 
@@ -43,8 +43,10 @@ The workflow caches Go modules, Go build artifacts, golangci-lint state, and uv'
 
 The `GitHub Pages` workflow builds the MkDocs site on pull requests and deploys the default-branch `docs/build` output to Pages. The repository settings manifest defaults Pages to workflow-based publishing with HTTPS enforcement.
 
-The release machinery is intentionally enabled in the template repository so the starter app proves Release Please, GoReleaser binary releases, native-runner container image builds, artifact validation, and attestations before generated projects inherit the setup.
-The nominal generated-project path is an HTTP service with both a downloadable binary and a container image. If the new project is binary-only, container-only, or a pure Go library, trim the release files as described below before the first release.
+The release machinery is enabled so the template proves the supported
+`meigma/release` contract before generated projects inherit it: one Go
+application, downloadable GitHub Release assets, and a Linux `amd64`/`arm64`
+OCI image.
 
 ## First Setup Checklist
 
@@ -56,12 +58,18 @@ The nominal generated-project path is an HTTP service with both a downloadable b
 
 2. Choose the project shape.
 
-   Most applications should keep both the binary and container paths. For other shapes:
+   The reusable release unit supports one Go application with downloadable
+   binaries and an OCI image. For other shapes:
 
-   - Binary plus container: keep the default layout and update names.
-   - Binary only: keep GoReleaser and `ghd.toml`; remove the container release jobs and `melange.yaml`/`apko.yaml` if the project will not ship images.
-   - Container only: keep `melange.yaml`/`apko.yaml` and the container jobs; remove GoReleaser release assets and `ghd.toml` if users should not install a standalone binary.
-   - Library only: remove the CLI, `melange.yaml`/`apko.yaml`, GoReleaser, `ghd.toml`, and publish workflow pieces. Keep Release Please only if the library should still get changelogs, tags, and draft GitHub releases.
+   - Binary plus OCI image: keep the default release caller.
+   - Binary only: remove the `oci-image` and `oci-publish` jobs, set
+     `require-oci-image: false`, and remove `melange.yaml`, `apko.yaml`, the
+     `image-local` task, and the container security scan.
+   - Container only: the maintained release unit is not a container-only
+     contract. Keep its canonical binary path or replace the release workflow
+     with a container-specific design.
+   - Library only: remove the CLI and artifact workflow. Keep Release Please
+     only if the library needs changelogs, tags, and draft GitHub Releases.
 
 3. For a binary-producing project, rename the binary directory:
 
@@ -77,7 +85,10 @@ The nominal generated-project path is an HTTP service with both a downloadable b
    rg "template-go-api|TEMPLATE_GO_API|github.com/meigma/template-go-api"
    ```
 
-   Update Go imports, Moon metadata, README text, docs text, and CLI environment variable prefixes. For release-bearing projects, also update `.goreleaser.yaml`, `release-please-config.json`, `ghd.toml`, `melange.yaml`, `apko.yaml`, and `.github/workflows/release*.yml` as applicable.
+   Update Go imports, Moon metadata, README text, docs text, and CLI environment
+   variable prefixes. For release-bearing projects, also update
+   `.goreleaser.yaml`, `release-please-config.json`, `melange.yaml`, `apko.yaml`,
+   and `.github/workflows/release.yml`.
    Update `docs/mkdocs.yml` with the generated repository's GitHub Pages URL, usually `https://OWNER.github.io/REPO/`.
    Remember the `TEMPLATE_GO_API_` environment-variable prefix is set in `internal/cli/root.go` (`SetEnvPrefix`); rename it to match the new module.
 
@@ -126,40 +137,41 @@ The nominal generated-project path is an HTTP service with both a downloadable b
    go mod tidy
    ```
 
-8. Configure releases for the chosen shape.
+8. Configure and rehearse releases.
 
-   For the nominal binary plus container case:
+   - Use the `meigma/release` v0.1.17 unit at full commit SHA
+     `0dee66ff6c4cc7e28d7bb65e97a37d701e0eff4a`. Keep every
+     `uses: meigma/release/...` reference and
+     `checksum-signing-workflow-ref` in `.github/workflows/release.yml` on that
+     same SHA. Do not mix release-unit revisions.
+   - Update `.goreleaser.yaml` for the application name, build ID, command path,
+     binary name, archive and package metadata, and release asset names.
+   - Update `melange.yaml` for the package metadata and
+     `/usr/bin/template-go-api` destination. Melange must install the staged
+     `application` file; it must not compile Go.
+   - Update `apko.yaml` for the package name, entrypoint, runtime packages, and
+     OCI annotations. Keep the nonroot UID/GID 65532 and the required CA
+     certificates and timezone data unless the application contract changes.
+   - Update the local `image-local` task and
+     `.github/workflows/security-scan.yml` names and metadata. Both paths must
+     compile the application first, stage it as `application`, and then package
+     it with Melange and apko.
+   - Configure the `MEIGMA_RELEASE_APP_CLIENT_ID` repository variable and
+     `MEIGMA_RELEASE_APP_PRIVATE_KEY` secret. Install the App on the repository
+     and grant it protected-tag bypass if `v*` tags are protected.
+   - Keep `publish-image: false` and `publish-release: false` for the first
+     stable candidate. Merge the Release Please PR, then inspect the populated
+     draft, workflow artifacts, checksums, attestations, and OCI digest.
+   - After the rehearsal succeeds, enable `publish-image` and
+     `publish-release` together in a reviewed change. The shipped caller then
+     publishes the GHCR image and GitHub Release.
 
-   - Update `.goreleaser.yaml`: `project_name`, build `id`, `main`, binary name, archive name template, and any linked package paths.
-   - Update `ghd.toml`: `provenance.signer_workflow`, package name, description, asset patterns, and installed binary path.
-   - Update `apko.yaml` (entrypoint, OCI labels/annotations, packages) and `melange.yaml` (the `go/build` pipeline) — e.g. the binary path, image labels, or the runtime command if this is a service instead of a CLI.
-   - Update `.github/workflows/release.yml`: `IMAGE_NAME`, binary validation names, container labels, summary commands, and verification examples.
-   - Update `.github/workflows/release-dry-run.yml`: binary validation names, local container image name, and smoke-test commands.
-   - Update `.github/workflows/security-scan.yml`: local container image name and scan category.
-   - Update `.github/repository-settings.toml` only if required status-check names change.
-
-   For binary-only projects:
-
-   - Keep `.goreleaser.yaml`, `ghd.toml`, `Release Please`, `Binary Release Dry Run`, and the binary asset portions of `release.yml`.
-   - Remove the `container-image-release` job, container verification summary text, and `Container Image Dry Run`.
-   - Remove `melange.yaml`, `apko.yaml`, the `image-local`/`stack-up` mise tasks, and `.github/workflows/security-scan.yml` if no container build remains.
-   - Remove `Container Image Dry Run` from required branch checks.
-
-   For container-only projects:
-
-   - Keep `Release Please`, `Container Image Dry Run`, `container-image-release`, `melange.yaml`, and `apko.yaml`.
-   - Remove `.goreleaser.yaml`, `ghd.toml`, `binary-release-assets`, binary verification summary text, and `Binary Release Dry Run`.
-   - Change `container-image-release` so it depends only on `resolve-release`.
-   - Remove `Binary Release Dry Run` from required branch checks.
-
-   For library-only projects:
-
-   - Keep Release Please if version tags and changelogs are useful.
-   - Delete `.github/workflows/release.yml`, `.github/workflows/release-dry-run.yml`, `.github/workflows/attest.yml`, `.github/workflows/security-scan.yml`, `.goreleaser.yaml`, `ghd.toml`, `melange.yaml`, and `apko.yaml` unless the library publishes some other artifact.
-   - Remove release dry-run checks from `.github/repository-settings.toml`.
-   - If the library should not create releases at all, delete `.github/workflows/release-please.yml`, `release-please-config.json`, `.release-please-manifest.json`, and `CHANGELOG.md`.
-
-   In every release-bearing project, configure the release app credentials, protected-tag bypass, and repository package permissions before the first release. Run the release dry-run workflow after these edits and before merging the first release PR.
+   Homebrew, Scoop, and native package-repository publication are optional; no
+   optional publisher caller jobs ship in this repository. Follow the v0.1.17
+   [Add Homebrew and Scoop](https://github.com/meigma/release/blob/v0.1.17/docs/how-to/add-homebrew-and-scoop.md)
+   and
+   [Operate a native package repository](https://github.com/meigma/release/blob/v0.1.17/docs/how-to/operate-a-native-package-repository.md)
+   guides before adding those publishers.
 
 9. Run the full local check:
 
