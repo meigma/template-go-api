@@ -4,7 +4,7 @@
 It ships a runnable, hexagonal API server — built on [chi](https://github.com/go-chi/chi)
 and [Huma](https://huma.rocks) with a `todo` example resource — plus the shared
 Meigma repository baseline: Moon tasks, pinned CI, Dependabot, baseline security
-settings, and an enabled Release Please and GoReleaser release layer.
+settings, and Release Please plus the reusable `meigma/release` release unit.
 
 Persistence is a PostgreSQL adapter behind the domain's `todo.Repository` port
 ([pgx](https://github.com/jackc/pgx) + [sqlc](https://sqlc.dev) typed queries,
@@ -19,22 +19,21 @@ your own resource and keep the persistence wiring.
 
 - [mise](https://mise.jdx.dev) — provisions every pinned tool from `mise.toml` +
   `mise.lock`: Go, Moon, Python + uv (for the MkDocs docs project), the
-  `golangci-lint`/`sqlc`/`mockery`/`goose` CLIs, and `melange`/`apko`/`cosign` for
-  releases. Run `mise install` once; there is nothing else to install by hand.
-- Docker (to run a local PostgreSQL for the server — see [Persistence](#persistence)
-  and [Local stack](#local-stack-docker-compose) — and for the container-backed
-  integration tests)
+  development CLIs, and GoReleaser, GitHub CLI, Syft, Cosign, Melange, and apko
+  for release and image work. Run `mise install` once; there is nothing else to
+  install by hand.
+- Docker (for local image builds, the Compose stack, the container-backed
+  integration tests, and a local PostgreSQL server; see
+  [Persistence](#persistence) and [Local stack](#local-stack-docker-compose))
 
-Tool versions live in `mise.toml`; `mise.lock` records a per-platform download URL
-and checksum for each (and, for the aqua-backed CLIs, cosign/SLSA/GitHub-attestation
-verification). `mise install` runs with `locked = true`, so it **fails closed** if a
-tool lacks a pre-resolved, checksummed entry for the current platform — replacing the
-former Proto `checksum-url` pins and the bespoke `.moon/proto/sqlc.sha256` digest
-(sqlc publishes no upstream checksum). Moon runs every task against these tools as
-`system` binaries on PATH and manages no toolchain itself. To bump a tool, edit its
-version in `mise.toml`, run
+Tool versions live in `mise.toml`; `mise.lock` records pre-resolved
+per-platform downloads and the verification metadata available from each
+backend. `mise install` runs with `locked = true`, so it fails closed when a
+tool has no locked URL for the current platform. Moon runs tasks against these
+tools as `system` binaries on PATH and manages no toolchain itself. To bump a
+tool, edit its version in `mise.toml`, run
 `mise lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, and commit
-`mise.toml` + `mise.lock`.
+`mise.toml` and `mise.lock` together.
 
 > **New repository from this template?** Work through [DELETE_ME.md](DELETE_ME.md)
 > first — it covers renaming the module, binary, image, and env prefix, and
@@ -656,14 +655,16 @@ and OpenAPI drift guard.
 
 ## Container Image
 
-The image is built **without a Dockerfile**:
-[melange](https://github.com/chainguard-dev/melange) compiles the binary into a
-signed [Wolfi](https://github.com/wolfi-dev) apk (`melange.yaml`), and
-[apko](https://github.com/chainguard-dev/apko) assembles it into a minimal,
-multi-arch, non-root runtime image (`apko.yaml`) — the modern equivalent of the
-former distroless image (uid 65532, ca-certificates, tzdata, no shell). Each
-architecture builds natively (no QEMU). Build and run it locally with the bundled
-mise task (it uses melange's Docker runner, so Docker must be running):
+The image is built **without a Dockerfile**. GoReleaser produces the canonical
+Linux release binaries. [Melange](https://github.com/chainguard-dev/melange)
+packages those exact bytes as signed [Wolfi](https://github.com/wolfi-dev) APKs,
+and [apko](https://github.com/chainguard-dev/apko) assembles the runtime image.
+The local and scheduled security-scan paths first compile the application, stage
+the binary as `application`, and then run the same Melange/apko package path.
+
+The runtime image is multi-architecture and nonroot: `/usr/bin/template-go-api`
+runs as UID/GID 65532 with CA certificates and timezone data. Build and run a
+host-architecture image with Docker:
 
 ```sh
 mise run image-local              # build the host-arch image, load as template-go-api:dev
@@ -678,11 +679,10 @@ a PostgreSQL reachable from inside the container — on Docker Desktop,
 [Running with PostgreSQL](#running-with-postgresql)). For a fully wired
 API + PostgreSQL run, use the Compose stack (`mise run stack-up`) instead.
 
-The Wolfi base intentionally floats to the latest packages (fresh CA bundle and
-timezones, low CVE surface); the exact resolved versions are recorded in the
-per-build SBOM and provenance attestation rather than pinned. `version`, `commit`,
-and `date` are stamped into the binary via melange `--vars-file` — the release
-workflow supplies the real values, and `mise run image-local` uses `dev`.
+The image resolves its base packages during each build. The generated SBOM and
+provenance record the resolved contents. GoReleaser stamps `version`, `commit`,
+and `date` into release binaries; `mise run image-local` supplies development
+values when it compiles the staged `application`.
 
 ## CI and Security
 
@@ -692,28 +692,50 @@ The docs workflow builds the MkDocs site on pull requests and deploys `docs/buil
 The scheduled security scan workflow builds the local container image weekly, scans it for high/critical fixed vulnerabilities, and uploads SARIF results to GitHub code scanning.
 Dependabot covers GitHub Actions, Docker base images, the root Go module, and the docs uv project.
 
-The build CLIs are pinned in `mise.toml` and locked in `mise.lock`, which records a per-platform download URL and checksum for every tool. `mise install` runs with `locked = true`, so it fails closed if any tool lacks a pre-resolved, checksummed entry for the current platform; the aqua-backed CLIs (`golangci-lint`, `sqlc`, `mockery`, `goose`, `moon`, `melange`, `apko`, `cosign`) additionally verify cosign signatures, SLSA provenance, and GitHub artifact attestations at install time. This supersedes the former Proto `checksum-url` pins and the repository-committed `.moon/proto/sqlc.sha256` digest that existed only because sqlc publishes no upstream checksum.
+The build CLIs are pinned in `mise.toml` and locked in `mise.lock`, which records
+per-platform download URLs and, where the upstream source provides them,
+checksums and provenance metadata. `mise install` runs with `locked = true`, so
+it fails closed if a tool lacks a pre-resolved URL for the current platform.
 
 Repository settings live in `.github/repository-settings.toml`.
 They default to immutable releases, private vulnerability reporting, signed commits, squash-only merges, GitHub Pages workflow publishing, and protected tags.
 
 ## Release Layer
 
-Release automation is enabled for the template application so this repository proves the full binary and container release lifecycle before generated projects inherit it.
-Repositories generated from the template should update the release app credentials, package names, asset patterns, container image name, and `ghd.toml` signer workflow before cutting their first release.
+Release automation is enabled so the template proves the shipped GitHub Release
+and OCI image paths before generated projects inherit them.
 
 The release path is:
 
-- Release Please opens and maintains the release PR.
-- Release Please creates a draft GitHub release and tag after merge.
-- Release Dry Run rehearses the GoReleaser binary path and the native-runner melange/apko container build path on pull requests.
-- GoReleaser builds binaries, checksums, and SBOMs without publishing directly.
-- The release workflow uploads assets to the draft release; a separate, isolated reusable workflow (`attest.yml`) generates the GitHub-hosted provenance attestation for the binary checksums.
-- The release workflow builds amd64 and arm64 apks with melange on native GitHub-hosted runners, assembles and publishes `ghcr.io/meigma/template-go-api:vX.Y.Z` as a multi-platform manifest with apko, signs it with keyless cosign, and attaches a syft SBOM attestation; the isolated `attest.yml` workflow then creates the GitHub-native provenance attestation for the manifest digest.
-- Generating both provenance attestations in the isolated `attest.yml` reusable workflow (not in the build job) keeps the signing identity unreachable by build steps — the SLSA Build L3 isolation requirement — while staying on GitHub's attestation API (verify with `gh attestation verify --signer-workflow …/attest.yml`).
-- A human inspects the draft release before publication.
+- Release Please maintains the release PR and creates a stable
+  `vMAJOR.MINOR.PATCH` tag plus a draft GitHub Release after merge.
+- `.github/workflows/release.yml` calls the `meigma/release` v0.1.17 unit. Every
+  reusable workflow and checksum signer reference is pinned to the same full
+  commit SHA, `0dee66ff6c4cc7e28d7bb65e97a37d701e0eff4a`.
+- GoReleaser builds the GitHub Release archives, native packages, checksums,
+  SBOMs, and checksum Sigstore bundle. Its canonical Linux binaries are the only
+  inputs to the OCI build.
+- The release unit's `release-cli` stages those binaries as `application`, uses
+  Melange and apko to assemble the `linux/amd64` and `linux/arm64` image, and
+  owns image verification, GHCR publication, signing, and attestations.
+- The GitHub Release publisher verifies and uploads the assets, then publishes
+  the draft only after the required OCI path succeeds.
 
-The root `ghd.toml` matches the default GoReleaser output so generated projects can be installed with `ghd` once the release workflow runs.
+The initial caller keeps `publish-image: false` and `publish-release: false` for
+a stable-candidate rehearsal. Generated repositories must update application,
+package, and image metadata; configure the
+`MEIGMA_RELEASE_APP_CLIENT_ID` repository variable and
+`MEIGMA_RELEASE_APP_PRIVATE_KEY` secret; inspect the draft and workflow
+artifacts; and enable both publication inputs only after the rehearsal succeeds.
+See [`DELETE_ME.md`](DELETE_ME.md) for the adoption steps.
+
+GitHub Release and OCI publication are shipped. Homebrew, Scoop, and native
+package-repository publication are optional and are not caller jobs in this
+repository. Add them only by following the v0.1.17
+[Add Homebrew and Scoop](https://github.com/meigma/release/blob/v0.1.17/docs/how-to/add-homebrew-and-scoop.md)
+and
+[Operate a native package repository](https://github.com/meigma/release/blob/v0.1.17/docs/how-to/operate-a-native-package-repository.md)
+guides.
 
 ## Contributing
 

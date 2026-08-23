@@ -33,6 +33,8 @@ melange*.rsa
 melange*.rsa.pub
 melange-vars.yaml
 .melange-vars.local.yaml
+.melange-vars.local.json
+.image-local/
 image.tar
 *.oci
 *.spdx.json

@@ -160,5 +160,34 @@ build_type = "branch"
         self.assertEqual(api.updated_pages, [{"https_enforced": True}])
 
 
+class ConfigureGitHubRepoRulesetTest(unittest.TestCase):
+    def test_update_ruleset_uses_put(self) -> None:
+        api = configure.GitHubApi("token")
+        captured: dict[str, Any] = {}
+
+        def capture(
+            method: str,
+            path: str,
+            payload: dict[str, Any] | None = None,
+            expected_statuses: set[int] | None = None,
+        ) -> dict[str, Any]:
+            del expected_statuses
+            captured["method"] = method
+            captured["path"] = path
+            captured["payload"] = payload
+            return {"id": 7}
+
+        api._request_json = capture  # type: ignore[method-assign]
+        payload = {"name": "tags"}
+
+        result = api.update_ruleset("meigma", "template-go-api", 7, payload)
+
+        self.assertEqual(result, {"id": 7})
+        self.assertEqual(captured["method"], "PUT")
+        self.assertEqual(captured["path"], "/repos/meigma/template-go-api/rulesets/7")
+        self.assertEqual(captured["payload"], payload)
+
+
+
 if __name__ == "__main__":
     unittest.main()
