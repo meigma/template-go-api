@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/meigma/template-go-api/compare/v1.1.0...v1.1.1) (2026-08-23)
+
+
+### Bug Fixes
+
+* **release:** declare OCI image license ([#69](https://github.com/meigma/template-go-api/issues/69)) ([9086a43](https://github.com/meigma/template-go-api/commit/9086a43adb285f4d1c86d310212d7b6e199fe5e7))
+
 ## [1.1.0](https://github.com/meigma/template-go-api/compare/v1.0.4...v1.1.0) (2026-08-23)
 
 
