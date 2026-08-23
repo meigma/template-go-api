@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/meigma/template-go-api/compare/v1.1.1...v1.1.2) (2026-08-23)
+
+
+### Bug Fixes
+
+* **release:** enable artifact publication ([#71](https://github.com/meigma/template-go-api/issues/71)) ([444b786](https://github.com/meigma/template-go-api/commit/444b78649dcc181e799cabe06bf7c7eb903221a8))
+
 ## [1.1.1](https://github.com/meigma/template-go-api/compare/v1.1.0...v1.1.1) (2026-08-23)
 
 
