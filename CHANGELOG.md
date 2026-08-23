@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/meigma/template-go-api/compare/v1.0.4...v1.1.0) (2026-08-23)
+
+
+### Features
+
+* **session:** improve concurrent journal coordination ([#46](https://github.com/meigma/template-go-api/issues/46)) ([1131978](https://github.com/meigma/template-go-api/commit/1131978f15a294114fe3cdd97f4faa069938c0bc))
+
+
+### Bug Fixes
+
+* **release:** adopt reusable release unit ([#68](https://github.com/meigma/template-go-api/issues/68)) ([c4a2262](https://github.com/meigma/template-go-api/commit/c4a2262e83eb1213464701cbcee2646294d5ccf3))
+
 ## [1.0.4](https://github.com/meigma/template-go-api/compare/v1.0.3...v1.0.4) (2026-06-28)
 
 
